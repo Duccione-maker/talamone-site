@@ -104,6 +104,7 @@ exports.handler = async (event) => {
     }
 
     let nightsCents = 0;
+    const nightly = [];                           // [{ date, cents }]: read by the discount-code rules
     for (let i = 0; i < nights; i++) {
       const dateStr = addDays(checkIn, i);
       const dayRate = aptRates[dateStr];
@@ -114,6 +115,7 @@ exports.handler = async (event) => {
         return reply(200, { available: false, reason: "pricing_unavailable", date: dateStr });
       }
       nightsCents += Math.round(dayRate.price * 100);
+      nightly.push({ date: dateStr, cents: Math.round(dayRate.price * 100) });
     }
 
     const price = priceNights(nightsCents, nights, checkIn);
@@ -124,6 +126,7 @@ exports.handler = async (event) => {
       nights,
       minNights,
       ...price,                                   // nightsCents, discounts, accommodationCents
+      nightly,                                    // full price of each night (before discounts)
       totalCents: price.accommodationCents,       // older pages read this
       stayCents: price.accommodationCents + RULES.cleaningCents,
       currency: "eur",
