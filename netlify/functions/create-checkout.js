@@ -6,7 +6,9 @@
 //   accommodation  = Smoobu rates for each night, less the direct, weekly and
 //                    early/last-minute discounts (check-availability,
 //                    ../shared/pricing.js)
-//   discount code  = checked in Supabase (same as verify-discount)
+//   discount code  = checked in Supabase with the same rules as verify-discount
+//                    (expiry, valid nights, exclusive codes replace the
+//                    automatic discounts when larger)
 //   cleaning       = €39
 //   dogs           = free of charge, at most 2
 // City tax (guests aged 14+ × min(nights, 5), amount in RULES) is NOT charged here:
@@ -19,7 +21,7 @@
 
 const stripe = require("stripe")(process.env.STRIPE_SECRET_KEY);
 const { handler: checkAvailability, RULES } = require("./check-availability");
-const { handler: verifyDiscount } = require("./verify-discount");
+const { lookupCode, evaluateCode } = require("./verify-discount");
 const { paymentPlan, checkoutParams, eur, dmy } = require("../shared/payment-plan");
 
 // label and maximum guests (children included) for each apartment
@@ -71,22 +73,26 @@ exports.handler = async (event) => {
       return json(409, { error: "Dates not available", detail: avail });
     }
     const nights = avail.nights;
-    const accommodationCents = avail.accommodationCents;
+    let accommodationCents = avail.accommodationCents;
+    let autoDiscounts = avail.discounts;
 
-    // 2. Discount code, checked again on the server
+    // 2. Discount code, checked again on the server with the same rules as
+    //    verify-discount (expiry, valid nights, not combinable)
     let discountCents = 0;
     let code = "";
     if (discountCode && String(discountCode).trim()) {
-      const dRes = await verifyDiscount({
-        httpMethod: "POST",
-        body: JSON.stringify({ code: String(discountCode), apartment }),
-      });
-      const d = JSON.parse(dRes.body);
-      if (!d.valid) return json(400, { error: "Invalid discount code" });
-      code = String(discountCode).trim().toUpperCase();
-      discountCents = d.discount_type === "percent"
-        ? Math.round(accommodationCents * Number(d.discount_value) / 100)
-        : Math.min(Math.round(Number(d.discount_value) * 100), accommodationCents);
+      const found = await lookupCode(String(discountCode), apartment);
+      if (!found.row) return json(400, { error: "Invalid discount code", debug: found.debug });
+      const d = evaluateCode(found.row, { checkIn, checkOut, avail });
+      if (d.valid) {
+        code = String(discountCode).trim().toUpperCase();
+        discountCents = d.discount_cents;
+        accommodationCents = d.accommodation_cents + discountCents;   // after the automatic discounts kept
+        autoDiscounts = d.discounts;
+      } else if (d.debug !== "auto_better") {
+        // auto_better: the automatic discounts are larger, book with those
+        return json(400, { error: "Invalid discount code", debug: d.debug, message: d.message });
+      }
     }
 
     // 3. Cleaning and dogs; city tax paid at the property
@@ -102,7 +108,7 @@ exports.handler = async (event) => {
     const details = [
       `${nights} notti · ${checkIn} → ${checkOut} · ${guests} ospiti`,
       `Notti: ${eur(avail.nightsCents)}`,
-      ...avail.discounts.map((d) => `Sconto ${d.pct}%: −${eur(d.cents)}`),
+      ...autoDiscounts.map((d) => `Sconto ${d.pct}%: −${eur(d.cents)}`),
       discountCents ? `Codice ${code}: −${eur(discountCents)}` : null,
       `Pulizie: ${eur(CLEANING_CENTS)}`,
       dogsCents ? `Cani (${dogs}): ${eur(dogsCents)}` : null,
