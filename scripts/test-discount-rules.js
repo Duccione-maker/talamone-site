@@ -51,6 +51,7 @@ async function run(name, row, checkIn, checkOut, today, expect) {
   const v = await post(verify, { code: row.code, apartment: "cala", checkIn, checkOut });
   const c = await post(checkout, { apartment: "cala", checkIn, checkOut, adults: 2, discountCode: row.code });
   const a = fakeAvail(checkIn, checkOut);
+  assert.equal(v.exclusive, !!row.exclusive, "exclusive always in the reply");
   expect(v, c, a);
   console.log(`✓ ${name}`);
   console.log(`    verify: valid=${v.valid}${v.debug ? " debug=" + v.debug : ""} discount=${eur(v.discount_cents || 0)} auto=${eur(v.auto_discount_cents || 0)} nights=[${(v.eligible_nights || []).join(", ")}]`);
@@ -119,7 +120,22 @@ async function run(name, row, checkIn, checkOut, today, expect) {
   CODE_ROW = { ...XMAS, stay_from: null, stay_to: null };
   const old = await post(verify, { code: "XMAS20", apartment: "cala" });
   assert.equal(old.valid, true); assert.equal(old.discount_type, "percent"); assert.equal(old.discount_value, 20);
-  console.log("✓ 6b. verify-discount without dates (old pages): valid, discount_type/discount_value as before");
+  assert.equal(old.exclusive, false);
+  console.log("✓ 6b. verify-discount without dates (old pages): valid, discount_type/discount_value as before, exclusive=false");
+
+  // 7. "exclusive" always present: without dates, null column, not found / inactive
+  CODE_ROW = { ...XMAS, exclusive: true };
+  assert.equal((await post(verify, { code: "XMAS20", apartment: "cala" })).exclusive, true);
+  CODE_ROW = { ...XMAS, exclusive: null };
+  assert.equal((await post(verify, { code: "XMAS20", apartment: "cala" })).exclusive, false);
+  assert.equal((await post(verify, { code: "XMAS20", apartment: "cala", checkIn: "2026-12-22", checkOut: "2026-12-25" })).exclusive, false);
+  CODE_ROW = { ...XMAS, exclusive: true, active: false };
+  const inactive = await post(verify, { code: "XMAS20", apartment: "cala" });
+  assert.equal(inactive.debug, "inactive"); assert.equal(inactive.exclusive, true);
+  CODE_ROW = null;
+  const missing = await post(verify, { code: "NOPE", apartment: "cala" });
+  assert.equal(missing.debug, "not_found"); assert.equal(missing.exclusive, false);
+  console.log("✓ 7. exclusive always a boolean: true/null→false, with and without dates, inactive, not found");
 
   console.log("\nAll checks passed.");
 })().catch((e) => { console.error("✗", e); process.exit(1); });

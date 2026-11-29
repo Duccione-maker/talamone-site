@@ -14,7 +14,8 @@
 //                       automatic discounts, otherwise only these apply
 //                       ("auto_better")
 //   exclusive = false   on top of the automatic discounts, as before
-// With checkIn/checkOut the price comes from check-availability and the reply
+// The reply always carries "exclusive" (boolean, false when null), with or
+// without dates. With checkIn/checkOut the price comes from check-availability and the reply
 // also carries discount_cents, auto_discount_cents, eligible_nights, message.
 // create-checkout uses evaluateCode() below, so the Stripe total follows the
 // same rules.
@@ -132,7 +133,7 @@ function evaluateCode(row, { checkIn, checkOut, avail } = {}, now = new Date()) 
   };
 }
 
-// Looks the code up in Supabase. { row } or { debug }
+// Looks the code up in Supabase. { row } or { debug, exclusive? }
 async function lookupCode(code, apartment) {
   if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_KEY) {
     console.error("verify-discount: Supabase env vars missing");
@@ -157,12 +158,12 @@ async function lookupCode(code, apartment) {
   }
   if (!data.active) {
     console.log("verify-discount: code inactive:", normalizedCode);
-    return { debug: "inactive" };
+    return { debug: "inactive", exclusive: !!data.exclusive };
   }
   // Check if code is valid for this property
   if (data.valid_for !== "all" && data.valid_for !== "talamone") {
     console.log("verify-discount: code not valid for talamone:", normalizedCode, "valid_for:", data.valid_for);
-    return { debug: "wrong_property" };
+    return { debug: "wrong_property", exclusive: !!data.exclusive };
   }
   return { row: data };
 }
@@ -185,7 +186,8 @@ exports.handler = async (event) => {
     }
 
     const found = await lookupCode(code, apartment);
-    if (!found.row) return reply({ valid: false, debug: found.debug });
+    // "exclusive" is always in the reply (false when the code is not found)
+    if (!found.row) return reply({ valid: false, debug: found.debug, exclusive: !!found.exclusive });
 
     // price of the stay, from check-availability (only if dates are given)
     let avail = null;
